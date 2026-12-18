@@ -438,6 +438,9 @@ pub struct VadadeeBerryApp {
     cached_draw_order: Vec<NodeId>,
     cached_draw_order_revision: u64,
     audio_output_warned: bool,
+    /// Backoff for reopening the audio sink after a failure (avoids per-frame
+    /// open_default_sink retries flooding ALSA/journald).
+    audio_reopen_after: Option<std::time::Instant>,
 }
 
 /// In-progress flood-fill animation (expanding water-drop reveal).
@@ -849,6 +852,7 @@ impl VadadeeBerryApp {
             cached_draw_order: Vec::new(),
             cached_draw_order_revision: u64::MAX,
             audio_output_warned: false,
+            audio_reopen_after: None,
             canvas_focused: false,
             window_was_focused: true,
         };
@@ -901,12 +905,20 @@ impl VadadeeBerryApp {
         if self.audio_device.is_some() {
             return true;
         }
+        // Backoff after a failed open: retrying every frame spams ALSA errors
+        // into journald and burns CPU.
+        if let Some(t) = self.audio_reopen_after {
+            if std::time::Instant::now() < t {
+                return false;
+            }
+        }
         // Device was dropped (underrun / hotplug / OS sleep) — rebuild so audio
         // recovers without restarting the whole app.
         match rodio::DeviceSinkBuilder::open_default_sink() {
             Ok(sink) => {
                 self.audio_device = Some(sink);
                 self.audio_output_warned = false;
+                self.audio_reopen_after = None;
                 self.audio_players.clear();
                 self.audio_player_buffer_offset.clear();
                 self.audio_player_last_file_pos.clear();
@@ -917,6 +929,8 @@ impl VadadeeBerryApp {
                 true
             }
             Err(e) => {
+                self.audio_reopen_after =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                 if !self.audio_output_warned {
                     self.audio_output_warned = true;
                     self.status_message =
@@ -938,6 +952,10 @@ impl VadadeeBerryApp {
         self.audio_player_media_path.clear();
         self.audio_device = None;
         self.audio_output_warned = false;
+        // Give the device a moment before reopening so a persistent failure
+        // cannot spin reset→open→fail every frame.
+        self.audio_reopen_after =
+            Some(std::time::Instant::now() + std::time::Duration::from_millis(500));
     }
 
     fn save_project_to_path(&mut self, path: &std::path::Path) -> Result<(), String> {
@@ -23761,6 +23779,7 @@ mod tests {
                 cached_draw_order: Vec::new(),
                 cached_draw_order_revision: u64::MAX,
                 audio_output_warned: false,
+                audio_reopen_after: None,
                 canvas_focused: false,
                 window_was_focused: true,
             }

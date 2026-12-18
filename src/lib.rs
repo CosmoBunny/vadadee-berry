@@ -90,7 +90,44 @@ fn native_options() -> eframe::NativeOptions {
     }
 }
 
+/// Silence alsa-lib's default stderr error handler on Linux.
+///
+/// cpal/rodio retry audio device opens and xrun recovery; when the device is
+/// busy/unavailable alsa-lib prints to stderr on every attempt, which floods
+/// systemd-journald and burns CPU. We surface errors through our own rate-limited
+/// logging instead.
+#[cfg(target_os = "linux")]
+fn silence_alsa_error_handler() {
+    use std::ffi::c_int;
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // C-variadic fn definitions are unstable in Rust; a non-variadic fn with
+        // the same leading args is ABI-compatible on Linux (extra args ignored).
+        unsafe extern "C" fn silent_alsa_handler(
+            _file: *const std::ffi::c_char,
+            _line: c_int,
+            _function: *const std::ffi::c_char,
+            _err: c_int,
+            _fmt: *const std::ffi::c_char,
+        ) {
+        }
+        unsafe extern "C" {
+            fn snd_lib_error_set_handler(
+                handler: Option<unsafe extern "C" fn()>,
+            ) -> c_int;
+        }
+        let handler: unsafe extern "C" fn() =
+            unsafe { std::mem::transmute(silent_alsa_handler as *const ()) };
+        unsafe {
+            snd_lib_error_set_handler(Some(handler));
+        }
+    });
+}
+
 fn init_logging() {
+    #[cfg(target_os = "linux")]
+    silence_alsa_error_handler();
     #[cfg(target_os = "android")]
     {
         android_logger::init_once(

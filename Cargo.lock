@@ -5502,7 +5502,7 @@ dependencies = [
 
 [[package]]
 name = "vadadee-berry"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "aes-gcm",
  "android_logger",
