@@ -34,9 +34,9 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
 
-    <!-- macOS 11+ (Apple Silicon) -->
+    <!-- macOS 11.0+ (Big Sur: oldest release supporting Apple Silicon) -->
     <key>LSMinimumSystemVersion</key>
-    <string>11.3</string>
+    <string>11.0</string>
 
     <!-- Document types / UTIs this app can open -->
     <key>CFBundleDocumentTypes</key>

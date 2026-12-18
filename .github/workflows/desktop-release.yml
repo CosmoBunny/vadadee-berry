@@ -339,7 +339,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x packaging/macos/make_macos_installer.sh
-          ./packaging/macos/make_macos_installer.sh --arch aarch64 --bin-dir target/release
+          ./packaging/macos/make_macos_installer.sh --arch universal --bin-dir target/release
           ls -lah release/*.dmg
 
       - name: Validate macOS artifacts
@@ -347,7 +347,17 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$(find release -maxdepth 1 -name '*.dmg' -print -quit)"
-          echo "macos artifacts present"
+          APP="dist/macos/Vadadee Berry.app"
+          for b in vadadee-berry vadadee-mcp-stdio; do
+            archs="$(lipo -archs "$APP/Contents/MacOS/$b")"
+            echo "$b archs: $archs"
+            echo "$archs" | grep -q arm64
+            echo "$archs" | grep -q x86_64
+            minos="$(otool -l "$APP/Contents/MacOS/$b" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+            echo "$b minos: $minos"
+            test -n "$minos"
+          done
+          echo "macos universal artifacts present"
 
       - name: Upload macOS release artifacts
         if: matrix.platform == 'macos'

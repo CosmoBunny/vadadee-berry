@@ -69,6 +69,16 @@ case "$OS" in
   *) PLATFORM="$OS" ;;
 esac
 
+# macOS: build a universal (arm64 + x86_64) binary targeting macOS 11.0
+# (Big Sur — the oldest release supporting Apple Silicon) so the same app
+# runs on both Intel and Apple Silicon Macs and on older macOS versions.
+MACOS_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
+MACOS_TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
+if [[ "$PLATFORM" == "macos" ]]; then
+  export MACOSX_DEPLOYMENT_TARGET="$MACOS_DEPLOYMENT_TARGET"
+  ARCH_TAG="universal"
+fi
+
 BUNDLE_NAME="vadadee-berry-${VERSION}-${PLATFORM}-${ARCH_TAG}"
 DIST_DIR="$ROOT/dist/desktop"
 BUNDLE_DIR="$DIST_DIR/$BUNDLE_NAME"
@@ -106,7 +116,34 @@ if [[ $DO_BUILD -eq 1 ]]; then
     mcp)    BUILD_ARGS+=(--bin vadadee-mcp-stdio) ;;
     all|*)  BUILD_ARGS+=(--bin vadadee-berry --bin vadadee-mcp-stdio) ;;
   esac
-  cargo "${BUILD_ARGS[@]}"
+
+  if [[ "$PLATFORM" == "macos" ]]; then
+    echo "▶ macOS universal build (deployment target $MACOSX_DEPLOYMENT_TARGET)"
+    if command -v rustup >/dev/null 2>&1; then
+      rustup target add "${MACOS_TARGETS[@]}"
+    fi
+    for t in "${MACOS_TARGETS[@]}"; do
+      echo "  → cargo build --release --target $t"
+      cargo "${BUILD_ARGS[@]}" --target "$t"
+    done
+    mkdir -p "$ROOT/target/release"
+    lipo_bins=()
+    case "$BINS" in
+      studio) lipo_bins=(vadadee-berry) ;;
+      mcp)    lipo_bins=(vadadee-mcp-stdio) ;;
+      all|*)  lipo_bins=(vadadee-berry vadadee-mcp-stdio) ;;
+    esac
+    for b in "${lipo_bins[@]}"; do
+      lipo -create \
+        "$ROOT/target/aarch64-apple-darwin/release/$b" \
+        "$ROOT/target/x86_64-apple-darwin/release/$b" \
+        -output "$ROOT/target/release/$b"
+      chmod +x "$ROOT/target/release/$b"
+      echo "  ✓ universal $b: $(lipo -archs "$ROOT/target/release/$b")"
+    done
+  else
+    cargo "${BUILD_ARGS[@]}"
+  fi
 else
   echo "▶ Skipping build (--no-build)"
 fi
