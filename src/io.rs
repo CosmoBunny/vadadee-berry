@@ -1827,7 +1827,7 @@ mod tests {
 <svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
 <rect width="200" height="100" fill="rgb(255,255,255)"/>
 <g><path d="M10,10 L190,10 L190,90 L10,90 Z" fill="rgb(0,0,0)" stroke="none"/></g>
-<g><text x="18.25" y="31.95" font-size="64" font-family="Helvetica" dominant-baseline="hanging" fill="rgb(0,0,0)">V</text></g>
+<g><text x="18.25" y="31.95" font-size="64" font-family="Noto Sans" dominant-baseline="hanging" fill="rgb(0,0,0)">V</text></g>
 </svg>"#;
         let dir = std::env::temp_dir();
         let p = dir.join(format!("vadadee-svg-rt-{}.svg", std::process::id()));
@@ -1849,10 +1849,18 @@ mod tests {
             .collect();
         let opt = crate::fonts::usvg_options();
         let faces = opt.fontdb.faces().count();
+        let serif = opt.fontdb.family_name(&fontdb::Family::Serif).to_string();
+        let q = fontdb::Query {
+            families: &[fontdb::Family::Name("Noto Sans")],
+            weight: fontdb::Weight::NORMAL,
+            stretch: fontdb::Stretch::Normal,
+            style: fontdb::Style::Normal,
+        };
+        let has_noto = opt.fontdb.query(&q).is_some();
         assert_eq!(
             layer.nodes.len(),
             3,
-            "bg rect, grouped path + text must import (got {kinds:?}, fontdb faces={faces})"
+            "bg rect, grouped path + text must import (got {kinds:?}, fontdb faces={faces}, serif={serif}, has_noto={has_noto})"
         );
         let mut saw_path = false;
         let mut saw_text = false;
