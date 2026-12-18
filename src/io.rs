@@ -1838,10 +1838,21 @@ mod tests {
         let layer = &proj.document.layers[0];
         // Background rect + grouped path + grouped text (usvg parses rect
         // as a path node).
+        let kinds: Vec<&str> = layer
+            .nodes
+            .iter()
+            .map(|id| match &proj.nodes.get(*id).unwrap().kind {
+                crate::document::NodeKind::Path { .. } => "path",
+                crate::document::NodeKind::Text { .. } => "text",
+                _ => "other",
+            })
+            .collect();
+        let opt = crate::fonts::usvg_options();
+        let faces = opt.fontdb.faces().count();
         assert_eq!(
             layer.nodes.len(),
             3,
-            "bg rect, grouped path + text must import"
+            "bg rect, grouped path + text must import (got {kinds:?}, fontdb faces={faces})"
         );
         let mut saw_path = false;
         let mut saw_text = false;

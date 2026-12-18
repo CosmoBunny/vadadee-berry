@@ -3696,7 +3696,7 @@ mod decode_edge_tests {
         // Regression: second decode used to abort with `malloc(): corrupted top size`
         // after an unaligned sws_scale destination stride smashed the heap.
         let path = "/home/angsudo/Videos/Screen_Record_1_1784265073.mp4";
-        if !is_libav_available() {
+        if !is_libav_available() || !std::path::Path::new(path).is_file() {
             return;
         }
         for f in [0usize, 1, 2, 10, 30, 60, 120, 300] {
@@ -3717,8 +3717,8 @@ mod decode_edge_tests {
     #[test]
     fn dump_decoded_frame_right_edge() {
         let path = "/home/angsudo/Videos/Screen_Record_1_1784265073.mp4";
-        if !is_libav_available() {
-            eprintln!("skip: no libav");
+        if !is_libav_available() || !std::path::Path::new(path).is_file() {
+            eprintln!("skip: no libav or sample video");
             return;
         }
         let (w, h, rgba) = decode_frame(path, 30, 60.0).expect("decode");
