@@ -26,7 +26,7 @@ cd "$ROOT"
 VERSION="$(
   sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1
 )"
-VERSION="${VERSION:-0.0.2}"
+VERSION="${VERSION:-0.0.3}"
 
 DO_BUILD=1
 BINS="all"
