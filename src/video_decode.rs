@@ -189,50 +189,38 @@ fn try_load_ffmpeg() -> Option<FfmpegLibs> {
     }
 
     let avformat = open_lib!([
-        "libavformat.so.62",
         "libavformat.so.61",
         "libavformat.so.60",
         "libavformat.so",
-        "libavformat.62.dylib",
         "libavformat.61.dylib",
         "libavformat.60.dylib",
-        "avformat-62.dll",
         "avformat-61.dll",
         "avformat-60.dll"
     ]);
     let avcodec = open_lib!([
-        "libavcodec.so.62",
         "libavcodec.so.61",
         "libavcodec.so.60",
         "libavcodec.so",
-        "libavcodec.62.dylib",
         "libavcodec.61.dylib",
         "libavcodec.60.dylib",
-        "avcodec-62.dll",
         "avcodec-61.dll",
         "avcodec-60.dll"
     ]);
     let avutil = open_lib!([
-        "libavutil.so.60",
         "libavutil.so.59",
         "libavutil.so.58",
         "libavutil.so",
-        "libavutil.60.dylib",
         "libavutil.59.dylib",
         "libavutil.58.dylib",
-        "avutil-60.dll",
         "avutil-59.dll",
         "avutil-58.dll"
     ]);
     let swscale = open_lib!([
-        "libswscale.so.9",
         "libswscale.so.8",
         "libswscale.so.7",
         "libswscale.so",
-        "libswscale.9.dylib",
         "libswscale.8.dylib",
         "libswscale.7.dylib",
-        "swscale-9.dll",
         "swscale-8.dll",
         "swscale-7.dll"
     ]);

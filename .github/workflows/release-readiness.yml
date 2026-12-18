@@ -170,7 +170,9 @@ jobs:
 
   cargo-test:
     name: Minimal-feature lib tests (what a tag builds)
-    runs-on: ubuntu-latest
+    # Pin to 24.04: FFmpeg 6.1 (libavcodec 60) matches the dynamic loader's
+    # supported ABI; ubuntu-latest ships FFmpeg 8 (libavcodec 62).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux system deps (no OpenCV — tag builds are minimal)

@@ -240,6 +240,11 @@ fn register_nerd_font_aliases(db: &mut Database) {
 fn build_usvg_fontdb() -> Arc<Database> {
     let mut db = Database::new();
     db.set_sans_serif_family(DEFAULT_FONT);
+    // usvg falls back to the serif family when a named family (e.g. Helvetica)
+    // is missing; point every generic family at our default so fallback works
+    // on systems without Times New Roman / Courier New.
+    db.set_serif_family(DEFAULT_FONT);
+    db.set_monospace_family(DEFAULT_FONT);
     db.load_system_fonts();
     register_nerd_font_aliases(&mut db);
     Arc::new(db)
