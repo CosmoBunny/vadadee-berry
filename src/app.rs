@@ -930,6 +930,7 @@ impl VadadeeBerryApp {
         repaint_ctx: Option<egui::Context>,
     ) -> Result<rodio::MixerDeviceSink, rodio::DeviceSinkError> {
         use rodio::DeviceTrait as _;
+        use rodio::cpal::traits::HostTrait as _;
         use std::sync::atomic::{AtomicBool, Ordering};
         let make_callback = |flag: std::sync::Arc<AtomicBool>| {
             let logged = std::sync::Arc::new(AtomicBool::new(false));
