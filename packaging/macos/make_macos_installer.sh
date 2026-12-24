@@ -35,7 +35,7 @@ DIST_DIR="$ROOT/dist/macos"
 VERSION="$(
   sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1
 )"
-VERSION="${VERSION:-0.0.3}"
+VERSION="${VERSION:-0.0.4}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

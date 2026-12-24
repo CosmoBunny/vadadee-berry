@@ -41,7 +41,7 @@ done
 [[ -z "$MCP_BIN" ]] && MCP_BIN="$ROOT/target/release/vadadee-mcp-stdio"
 
 VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)"
-VERSION="${VERSION:-0.0.3}"
+VERSION="${VERSION:-0.0.4}"
 
 ARCH="$(uname -m)"
 case "$ARCH" in

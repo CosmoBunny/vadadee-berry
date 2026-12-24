@@ -441,6 +441,15 @@ pub struct VadadeeBerryApp {
     /// Backoff for reopening the audio sink after a failure (avoids per-frame
     /// open_default_sink retries flooding ALSA/journald).
     audio_reopen_after: Option<std::time::Instant>,
+    /// Current reopen backoff (0.5s → 5s cap), reset on successful open.
+    audio_reopen_backoff: std::time::Duration,
+    /// Set by the cpal stream error callback on fatal errors (e.g. ALSA
+    /// POLLERR when a Bluetooth/PipeWire sink dies). Checked each frame so the
+    /// broken stream is dropped instead of spinning in cpal's poll loop.
+    audio_stream_error: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// egui context used by the audio error callback to wake the UI so the
+    /// broken stream is torn down even while the app is idle.
+    audio_repaint_ctx: Option<egui::Context>,
 }
 
 /// In-progress flood-fill animation (expanding water-drop reveal).
@@ -577,6 +586,11 @@ impl VadadeeBerryApp {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         purge_vadadee_disk_caches(CachePurgeOpts::on_startup());
 
+        let audio_stream_error = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let audio_repaint_ctx = Some(cc.egui_ctx.clone());
+        let audio_device =
+            Self::open_audio_sink(audio_stream_error.clone(), audio_repaint_ctx.clone()).ok();
+
         let mut app = Self {
             live_snap_guides: Vec::new(),
             snap_magnet: true,
@@ -638,7 +652,10 @@ impl VadadeeBerryApp {
             layer_cache_pending: std::collections::HashSet::new(),
             layer_cache_result_tx,
             layer_cache_result_rx,
-            audio_device: rodio::DeviceSinkBuilder::open_default_sink().ok(),
+            audio_device,
+            audio_stream_error,
+            audio_repaint_ctx,
+            audio_reopen_backoff: std::time::Duration::from_millis(500),
             audio_players: std::collections::HashMap::new(),
             audio_player_buffer_offset: std::collections::HashMap::new(),
             audio_player_last_file_pos: std::collections::HashMap::new(),
@@ -901,7 +918,81 @@ impl VadadeeBerryApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.window_title()));
     }
 
+    /// Open the default audio sink with our own stream-error callback.
+    ///
+    /// cpal's ALSA backend keeps polling after `POLLERR` (dead Bluetooth/PipeWire
+    /// sink), calling the error callback on every loop iteration. The default
+    /// rodio callback logs each one, which floods journald at hundreds of lines
+    /// per second. Instead we log once per stream and raise a flag so the app
+    /// drops and rebuilds the stream with backoff.
+    fn open_audio_sink(
+        stream_error: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        repaint_ctx: Option<egui::Context>,
+    ) -> Result<rodio::MixerDeviceSink, rodio::DeviceSinkError> {
+        use rodio::DeviceTrait as _;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let make_callback = |flag: std::sync::Arc<AtomicBool>| {
+            let logged = std::sync::Arc::new(AtomicBool::new(false));
+            let repaint_ctx = repaint_ctx.clone();
+            move |err: rodio::cpal::StreamError| {
+                // Underruns are transient; everything else (POLLERR, device
+                // removed, invalidated stream) means the stream is dead.
+                if !matches!(err, rodio::cpal::StreamError::BufferUnderrun) {
+                    // Only wake the UI on the first fatal error of this stream.
+                    if !flag.swap(true, Ordering::AcqRel) {
+                        if let Some(ctx) = &repaint_ctx {
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+                if !logged.swap(true, Ordering::AcqRel) {
+                    log::warn!("audio stream error: {err}");
+                }
+            }
+        };
+        let default_err = match rodio::DeviceSinkBuilder::from_default_device() {
+            Ok(builder) => match builder
+                .with_error_callback(make_callback(stream_error.clone()))
+                .open_stream()
+            {
+                Ok(sink) => return Ok(sink),
+                Err(e) => e,
+            },
+            Err(e) => e,
+        };
+        // Fallback: try other output devices (same strategy as rodio's
+        // open_default_sink), keeping our error callback.
+        let devices = match rodio::cpal::default_host().output_devices() {
+            Ok(devices) => devices,
+            Err(_) => return Err(default_err),
+        };
+        devices
+            .filter(|dev| {
+                dev.description()
+                    .map(|desc| desc.driver().is_some_and(|driver| driver != "null"))
+                    .unwrap_or(false)
+            })
+            .find_map(|d| {
+                rodio::DeviceSinkBuilder::from_device(d).ok().and_then(|b| {
+                    b.with_error_callback(make_callback(stream_error.clone()))
+                        .open_sink_or_fallback()
+                        .ok()
+                })
+            })
+            .ok_or(default_err)
+    }
+
     fn ensure_audio_output(&mut self) -> bool {
+        use std::sync::atomic::Ordering;
+        // Fatal stream error (e.g. ALSA POLLERR after Bluetooth sink loss):
+        // drop the broken stream immediately so cpal's poll loop stops, then
+        // reopen later with backoff.
+        if self.audio_stream_error.swap(false, Ordering::AcqRel) {
+            if self.audio_device.is_some() {
+                self.reset_audio_output("audio stream error (device lost)");
+            }
+            return false;
+        }
         if self.audio_device.is_some() {
             return true;
         }
@@ -914,11 +1005,15 @@ impl VadadeeBerryApp {
         }
         // Device was dropped (underrun / hotplug / OS sleep) — rebuild so audio
         // recovers without restarting the whole app.
-        match rodio::DeviceSinkBuilder::open_default_sink() {
+        match Self::open_audio_sink(
+            self.audio_stream_error.clone(),
+            self.audio_repaint_ctx.clone(),
+        ) {
             Ok(sink) => {
                 self.audio_device = Some(sink);
                 self.audio_output_warned = false;
                 self.audio_reopen_after = None;
+                self.audio_reopen_backoff = std::time::Duration::from_millis(500);
                 self.audio_players.clear();
                 self.audio_player_buffer_offset.clear();
                 self.audio_player_last_file_pos.clear();
@@ -929,13 +1024,14 @@ impl VadadeeBerryApp {
                 true
             }
             Err(e) => {
-                self.audio_reopen_after =
-                    Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                let backoff = self.audio_reopen_backoff;
+                self.audio_reopen_after = Some(std::time::Instant::now() + backoff);
+                self.audio_reopen_backoff = (backoff * 2).min(std::time::Duration::from_secs(5));
                 if !self.audio_output_warned {
                     self.audio_output_warned = true;
                     self.status_message =
                         format!("No audio output device ({e}). Timeline playback is silent.");
-                    log::warn!("rodio open_default_sink failed: {e}");
+                    log::warn!("audio output open failed: {e}");
                 }
                 false
             }
@@ -952,10 +1048,11 @@ impl VadadeeBerryApp {
         self.audio_player_media_path.clear();
         self.audio_device = None;
         self.audio_output_warned = false;
-        // Give the device a moment before reopening so a persistent failure
-        // cannot spin reset→open→fail every frame.
-        self.audio_reopen_after =
-            Some(std::time::Instant::now() + std::time::Duration::from_millis(500));
+        // Exponential backoff (0.5s → 5s cap) so a dead device cannot spin
+        // reset→open→fail every frame.
+        let backoff = self.audio_reopen_backoff;
+        self.audio_reopen_after = Some(std::time::Instant::now() + backoff);
+        self.audio_reopen_backoff = (backoff * 2).min(std::time::Duration::from_secs(5));
     }
 
     fn save_project_to_path(&mut self, path: &std::path::Path) -> Result<(), String> {
@@ -12563,6 +12660,17 @@ impl VadadeeBerryApp {
 
     /// Returns true if the UI should repaint soon (audio prepare in flight only).
     pub fn sync_audio_playback(&mut self) -> bool {
+        // Tear down a dead stream even while paused/idle (the audio thread
+        // keeps polling after POLLERR until the stream is dropped).
+        if self
+            .audio_stream_error
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            if self.audio_device.is_some() {
+                self.reset_audio_output("audio stream error (device lost)");
+            }
+            return false;
+        }
         // Pause: keep players, only pause rodio (instant resume). Never full-file re-decode.
         if !self.playback.playing {
             for p in self.audio_players.values() {
@@ -23516,6 +23624,8 @@ mod tests {
         pub fn new_for_test() -> Self {
             let fonts = FontRegistry::new();
             let default_font = fonts.default_family();
+            let audio_stream_error = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let audio_device = Self::open_audio_sink(audio_stream_error.clone(), None).ok();
             Self {
                 live_snap_guides: Vec::new(),
                 snap_magnet: true,
@@ -23583,7 +23693,10 @@ mod tests {
                     let (_tx, rx) = std::sync::mpsc::channel();
                     rx
                 },
-                audio_device: rodio::DeviceSinkBuilder::open_default_sink().ok(),
+                audio_device,
+                audio_stream_error,
+                audio_repaint_ctx: None,
+                audio_reopen_backoff: std::time::Duration::from_millis(500),
                 audio_players: std::collections::HashMap::new(),
                 audio_player_buffer_offset: std::collections::HashMap::new(),
                 audio_player_last_file_pos: std::collections::HashMap::new(),
